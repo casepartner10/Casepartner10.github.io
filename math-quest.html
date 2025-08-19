@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Math Quest — iPad</title>
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    html, body { height: 100%; }
+    body { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+    input, textarea { -webkit-user-select:text; user-select:text; }
+  </style>
+</head>
+<body class="min-h-screen bg-amber-50">
+  <div id="app"></div>
+
+  <!-- React / ReactDOM UMD -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <!-- Babel for in-browser JSX transform -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- The App -->
+  <script type="text/babel" data-presets="env,react">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // --------------------------- Constants & Types (JS) ---------------------------
+    // Ops: "+", "-", "×", "÷"
+    const OPS = ["+","-","×","÷"];
+
+    const THEMES = {
+      classic: { name: "Classic", bg: "bg-amber-50", card: "bg-white", accent: "border-amber-300" },
+      ocean:   { name: "Ocean",   bg: "bg-sky-50",   card: "bg-white", accent: "border-sky-300" },
+      forest:  { name: "Forest",  bg: "bg-emerald-50", card: "bg-white", accent: "border-emerald-300" },
+      night:   { name: "Night",   bg: "bg-gray-900", card: "bg-gray-800 text-white", accent: "border-gray-700" },
+    };
+
+    const XP_PER_LEVEL = 100;
+    const ARCADE_TIME = 60;
+    const MAX_LIVES = 3;
+    const STORAGE_KEY = "math_quest_profile_v2";
+
+    const QUESTS = [
+      { title: "Candy Castle", blurb: "Help the Gumdrop Guard add sweets for the party!", ops: ["+","-"], target: 8,  rewardCoins: 25 },
+      { title: "Forest Workshop", blurb: "Fix toy parts by multiplying pieces.",         ops: ["×"],       target: 8,  rewardCoins: 35 },
+      { title: "Seashell Shore", blurb: "Share shells fairly — that's division!",       ops: ["÷"],       target: 10, rewardCoins: 40 },
+      { title: "Sky Tower", blurb: "Mix all skills to light the beacon!",               ops: ["+","-","×","÷"], target: 12, rewardCoins: 60 },
+    ];
+
+    // --------------------------- Helpers ---------------------------
+    const clamp = (n,a,b) => Math.min(b, Math.max(a, n));
+    const uid = () => Math.random().toString(36).slice(2);
+    const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+    const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+    function levelUpIfNeeded(p) {
+      let { level, xp } = p;
+      while (xp >= XP_PER_LEVEL) { xp -= XP_PER_LEVEL; level += 1; }
+      return { ...p, level, xp };
+    }
+
+    function award(p, baseCoins, baseXp, streak) {
+      const mult = streak >= 20 ? 2 : streak >= 10 ? 1.5 : streak >= 5 ? 1.2 : 1;
+      p.coins += Math.round(baseCoins * mult);
+      p.xp    += Math.round(baseXp * mult);
+      return levelUpIfNeeded(p);
+    }
+
+    function genOperands(op, difficulty) {
+      const d = clamp(difficulty, 1, 10);
+      if (op === "+") {
+        const max = 5 + d * 3; return [randInt(0,max), randInt(0,max)];
+      } else if (op === "-") {
+        const max = 5 + d * 3; const a = randInt(0,max); const b = randInt(0,a); return [a,b];
+      } else if (op === "×") {
+        const a = d <= 4 ? randInt(0,12) : randInt(4, 12+d);
+        const b = d <= 4 ? randInt(0,12) : randInt(4, 12+d);
+        return [a,b];
+      } else {
+        const a = d <= 5 ? randInt(1,12) : randInt(4, 12+d);
+        const b = d <= 5 ? randInt(1,12) : randInt(2, 12+d);
+        const prod = a*b; return [prod, a]; // prod ÷ a = b
+      }
+    }
+
+    const compute = (a,b,op) => (op==="+")?a+b:(op==="-")?a-b:(op==="×")?a*b:Math.floor(a/b);
+
+    function makeArithmeticProblem(op, difficulty) {
+      const [a,b] = genOperands(op, difficulty);
+      const answer = compute(a,b,op);
+      return { a,b,op,answer,difficulty,id:\`\${op}-\${a}-\${b}-\${uid()}\` };
+    }
+
+    const NAMES = ["Ava","Ben","Chloe","Diego","Emma","Finn","Gia","Hugo","Ivy","Jai"];
+    const THINGS = ["apples","stickers","marbles","shells","pencils","blocks","stars","berries"];
+    function makeWordProblem(op, difficulty) {
+      const name = pick(NAMES), thing = pick(THINGS);
+      let a=0,b=0,text="";
+      if (op === "+") {
+        a = randInt(1, 9+difficulty); b = randInt(1, 9+difficulty);
+        text = \`\${name} has \${a} \${thing} and finds \${b} more. How many \${thing} now?\`;
+      } else if (op === "-") {
+        a = randInt(3, 12+difficulty); b = randInt(1, a);
+        text = \`\${name} has \${a} \${thing} and gives away \${b}. How many left?\`;
+      } else if (op === "×") {
+        a = randInt(2, Math.min(10, 3+difficulty)); b = randInt(2, Math.min(10, 3+difficulty));
+        text = \`\${name} packs \${a} \${thing} per box and fills \${b} boxes. How many \${thing} total?\`;
+      } else {
+        const groups = randInt(2, Math.min(10, 3+difficulty));
+        const per = randInt(2, Math.min(10, 3+difficulty));
+        a = groups * per; b = groups;
+        text = \`\${name} shares \${a} \${thing} equally among \${b} friends. How many does each get?\`;
+      }
+      return { a,b,op,answer: compute(a,b,op), difficulty, id: \`W-\${op}-\${uid()}\`, promptText: text, isWord: true };
+    }
+
+    function speak(text, enabled) {
+      if (!enabled) return;
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 0.95; u.pitch = 1.05;
+      synth.cancel(); synth.speak(u);
+    }
+
+    // --------------------------- App ---------------------------
+    function MathQuest() {
+      const [profile, setProfile] = useState(() => loadProfile());
+      const [mode, setMode] = useState("practice");
+      const [enabledOps, setEnabledOps] = useState({ "+": true, "-": true, "×": false, "÷": false });
+      const [current, setCurrent] = useState(null);
+      const [input, setInput] = useState("");
+      const [feedback, setFeedback] = useState(null);
+      const [timeLeft, setTimeLeft] = useState(ARCADE_TIME);
+      const [bossRemaining, setBossRemaining] = useState(10);
+      const [parentOpen, setParentOpen] = useState(false);
+      const [shopOpen, setShopOpen] = useState(false);
+      const [storyCorrect, setStoryCorrect] = useState(0);
+
+      const theme = THEMES[profile.theme] || THEMES.classic;
+      const chapter = QUESTS[profile.storyChapter];
+
+      useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(profile)); }, [profile]);
+
+      useEffect(() => {
+        if (mode !== "arcade") return;
+        if (!current) return;
+        if (profile.lives <= 0) return;
+        const id = setInterval(() => setTimeLeft(t => Math.max(0, t-1)), 1000);
+        return () => clearInterval(id);
+      }, [mode, current, profile.lives]);
+
+      useEffect(() => {
+        if (mode === "arcade" && timeLeft === 0) setFeedback({ ok:false, msg:"Time's up!" });
+      }, [mode, timeLeft]);
+
+      useEffect(() => { if (!current) nextProblem(); }, [current]);
+
+      useEffect(() => {
+        if (!current) return;
+        const text = current.promptText || \`\${current.a} \${current.op} \${current.b}\`;
+        const say = mode === "word" || mode === "story";
+        speak(text, profile.voiceOn && say);
+      }, [current, mode, profile.voiceOn]);
+
+      function loadProfile() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) return JSON.parse(raw);
+        } catch {}
+        return {
+          name: "Player",
+          level: 1, xp: 0, coins: 0,
+          streak: 0, bestStreak: 0, lives: MAX_LIVES,
+          theme: "classic", voiceOn: true,
+          skill: { "+": 2, "-": 2, "×": 1, "÷": 1 },
+          correct: { "+": 0, "-": 0, "×": 0, "÷": 0 },
+          attempts:{ "+": 0, "-": 0, "×": 0, "÷": 0 },
+          reviewBucket: [], storyChapter: 0,
+        };
+      }
+
+      function resetArcade() { setTimeLeft(ARCADE_TIME); setProfile(p => ({ ...p, lives: MAX_LIVES, streak: 0 })); }
+
+      function nextProblem() {
+        setFeedback(null);
+        const storyOps = (QUESTS[profile.storyChapter] && QUESTS[profile.storyChapter].ops) || OPS;
+
+        if (profile.reviewBucket.length && Math.random() < 0.3) {
+          const p = pick(profile.reviewBucket);
+          setCurrent({ ...p, id: \`\${p.id}-retry-\${uid()}\` });
+          return;
+        }
+
+        const pool = (mode === "story") ? storyOps : OPS.filter(op => enabledOps[op]);
+        if (pool.length === 0) pool.push("+");
+        const op = pick(pool);
+        const base = profile.skill[op];
+        const jitter = Math.random() < 0.5 ? 0 : (Math.random() < 0.5 ? 1 : -1);
+        const diff = clamp(base + jitter, 1, 10);
+
+        if (mode === "word" || mode === "story") setCurrent(makeWordProblem(op, diff));
+        else setCurrent(makeArithmeticProblem(op, diff));
+      }
+
+      function verify() {
+        if (!current) return;
+        const val = Number((input||"").trim());
+        const op = current.op;
+        const wasCorrect = val === current.answer;
+
+        setProfile(p => {
+          const attempts = { ...p.attempts, [op]: (p.attempts[op]||0) + 1 };
+          let upd = { ...p, attempts };
+
+          if (wasCorrect) {
+            const correct = { ...upd.correct, [op]: (upd.correct[op]||0) + 1 };
+            let streak = upd.streak + 1; upd.bestStreak = Math.max(upd.bestStreak, streak);
+            const skillBump = (streak % 4 === 0) ? 1 : 0;
+            const skill = { ...upd.skill, [op]: clamp(upd.skill[op] + skillBump, 1, 10) };
+            upd = { ...award(upd, 3, 8, streak), correct, skill, streak };
+            upd.reviewBucket = upd.reviewBucket.filter(pb => !(pb.op===current.op && pb.a===current.a && pb.b===current.b));
+            setFeedback({ ok:true, msg: pick(["Great!","Nice!","You got it!","Correct!","Woohoo!"]) });
+            speak(pick(["Great job!","Correct!","Nice work!","Well done!","You got it!"]), upd.voiceOn);
+          } else {
+            const streak = 0;
+            const lives = (mode === "arcade") ? Math.max(0, p.lives - 1) : p.lives;
+            const skill = { ...upd.skill, [op]: clamp(upd.skill[op] - 1, 1, 10) };
+            const review = [...p.reviewBucket.slice(-24), { ...current, id: \`\${current.id}-review\` }];
+            upd = { ...upd, streak, lives, skill, reviewBucket: review };
+            setFeedback({ ok:false, msg: \`Not quite. Answer was \${current.answer}.\` });
+            speak(\`The answer was \${current.answer}.\`, upd.voiceOn);
+          }
+          return upd;
+        });
+
+        if (mode === "arcade" && wasCorrect) setTimeLeft(t => Math.min(ARCADE_TIME, t+2));
+        if (mode === "story" && wasCorrect) setStoryCorrect(n => n + 1);
+
+        setInput("");
+        setTimeout(() => nextProblem(), 300);
+      }
+
+      useEffect(() => {
+        if (mode === "boss" && bossRemaining <= 0) {
+          const total = Object.values(profile.attempts).reduce((a,b)=>a+b,0);
+          const corr  = Object.values(profile.correct).reduce((a,b)=>a+b,0);
+          const acc = total ? Math.round((corr/total)*100) : 0;
+          const bonus = acc >= 80 ? 50 : 10;
+          setProfile(p => ({ ...award(p, bonus, 40, p.streak), coins: p.coins + bonus }));
+          setFeedback({ ok: acc>=80, msg: acc>=80 ? \`Boss passed! \${acc}%\` : \`Boss failed. \${acc}%\` });
+          setBossRemaining(10); setMode("practice");
+        }
+      }, [bossRemaining]);
+
+      useEffect(() => {
+        if (mode !== "story") return;
+        const ch = chapter;
+        if (!ch) return;
+        if (storyCorrect >= ch.target) {
+          setProfile(p => ({ ...award(p, ch.rewardCoins, 30, p.streak), coins: p.coins + ch.rewardCoins, storyChapter: Math.min(p.storyChapter + 1, QUESTS.length - 1) }));
+          setFeedback({ ok:true, msg: \`Chapter cleared: \${ch.title}! +\${ch.rewardCoins} coins\` });
+          setStoryCorrect(0); setMode("practice");
+          speak(\`Chapter cleared: \${ch.title}!\`, profile.voiceOn);
+        }
+      }, [storyCorrect, mode]);
+
+      function onKeyTap(k) {
+        if (k === "⌫") setInput(s => s.slice(0,-1));
+        else if (k === "±") setInput(s => (s.startsWith("-") ? s.slice(1) : (s ? "-" + s : "-")));
+        else if (k === "⏎") verify();
+        else setInput(s => (s.length < 6 ? s + k : s));
+      }
+
+      function toggleOp(op) { setEnabledOps(m => ({ ...m, [op]: !m[op] })); }
+      function buyTheme(key, price) { if (profile.coins < price) return; setProfile(p => ({ ...p, coins: p.coins - price, theme: key })); setShopOpen(false); }
+
+      const accuracyByOp = useMemo(() => {
+        const out = { "+":0,"-":0,"×":0,"÷":0 };
+        for (const op of OPS) { const a = profile.attempts[op]||0; const c = profile.correct[op]||0; out[op] = a ? Math.round((c/a)*100) : 0; }
+        return out;
+      }, [profile.attempts, profile.correct]);
+
+      const heartIcons = Array.from({length: MAX_LIVES}, (_,i)=>(
+        <span key={i} className={"text-xl " + (i < profile.lives ? "opacity-100" : "opacity-20")}>❤️</span>
+      ));
+
+      return (
+        <div className={\`min-h-screen \${theme.bg} p-4 md:p-8\`}>
+          <div className="max-w-4xl mx-auto grid gap-4">
+            <header className="flex items-center justify-between">
+              <div className="flex items-baseline gap-3">
+                <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">Math Quest</h1>
+                <span className="text-xs md:text-sm opacity-60">Age 7–10 • iPad‑friendly</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="text-sm md:text-base">💰 {profile.coins}</div>
+                <div className="text-sm md:text-base">🔥 {profile.streak}</div>
+                <div className="hidden sm:flex items-center gap-1">{heartIcons}</div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="accent-black" checked={profile.voiceOn} onChange={e => setProfile({ ...profile, voiceOn: e.target.checked })} />
+                  Voice
+                </label>
+                <button onClick={() => setShopOpen(true)} className="px-3 py-1.5 rounded-xl border bg-white shadow-sm">Shop</button>
+                <button onClick={() => setParentOpen(v => !v)} className="px-3 py-1.5 rounded-xl border bg-white shadow-sm">Parent</button>
+              </div>
+            </header>
+
+            <div className="grid md:grid-cols-[1fr_auto] gap-3">
+              <div className={\`rounded-2xl border \${theme.accent} \${theme.card} p-3 md:p-4 shadow-sm\`}>
+                <div className="flex flex-wrap items-center gap-2 md:gap-3">
+                  <ModeButton label="Practice" active={mode==="practice"} onClick={() => { setMode("practice"); nextProblem(); }} />
+                  <ModeButton label="Word" active={mode==="word"} onClick={() => { setMode("word"); nextProblem(); }} />
+                  <ModeButton label="Arcade" active={mode==="arcade"} onClick={() => { setMode("arcade"); resetArcade(); nextProblem(); }} />
+                  <ModeButton label="Boss" active={mode==="boss"} onClick={() => { setMode("boss"); setBossRemaining(10); nextProblem(); }} />
+                  <ModeButton label="Story" active={mode==="story"} onClick={() => { setMode("story"); setStoryCorrect(0); nextProblem(); }} />
+                  <div className="ml-auto flex items-center gap-2 text-sm">
+                    {OPS.map(op => (
+                      <label key={op} className="flex items-center gap-1">
+                        <input type="checkbox" className="accent-black scale-110" checked={!!enabledOps[op]} onChange={() => toggleOp(op)} />
+                        <span className="font-semibold">{op}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                {mode === "arcade" && (
+                  <div className="mt-2 text-sm md:text-base flex items-center gap-3">
+                    <span className="font-semibold">Time:</span>
+                    <Progress value={(timeLeft / ARCADE_TIME) * 100} />
+                    <span>{timeLeft}s</span>
+                  </div>
+                )}
+                {mode === "boss" && (
+                  <div className="mt-2 text-sm md:text-base">Boss questions left: <b>{bossRemaining}</b></div>
+                )}
+                {mode === "story" && chapter && (
+                  <div className="mt-2 text-sm md:text-base flex items-center gap-3">
+                    <div>
+                      <div className="font-semibold">Chapter: {chapter.title}</div>
+                      <div className="opacity-70">{chapter.blurb}</div>
+                    </div>
+                    <div className="ml-auto flex items-center gap-2">
+                      <div>Progress</div>
+                      <div className="w-32"><Progress value={(storyCorrect / chapter.target) * 100} /></div>
+                      <div>{storyCorrect}/{chapter.target}</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className={\`rounded-2xl border \${theme.accent} \${theme.card} p-3 shadow-sm flex items-center justify-between\`}>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm">Level</span>
+                  <LevelBadge level={profile.level} />
+                  <div className="w-32"><Progress value={(profile.xp / XP_PER_LEVEL) * 100} /></div>
+                </div>
+                <div className="sm:hidden flex items-center gap-2">{heartIcons}</div>
+              </div>
+            </div>
+
+            <div className={\`rounded-2xl border \${theme.accent} \${theme.card} p-4 md:p-6 shadow-sm\`}>
+              <div className="grid md:grid-cols-[1fr_auto] gap-4 md:gap-8 items-center">
+                <div className="text-center md:text-left">
+                  <div className="text-sm opacity-60">Difficulty {current?.difficulty ?? 1}</div>
+                  <div className={\`font-extrabold tracking-wide my-2 md:my-3 select-none \${current?.isWord ? 'text-2xl md:text-3xl' : 'text-5xl md:text-7xl'}\`}>
+                    {current ? (current.promptText || \`\${current.a} \${current.op} \${current.b}\`) : ""}
+                  </div>
+                  <div className="flex items-center justify-center md:justify-start gap-2 mt-1">
+                    <input
+                      className="text-3xl md:text-4xl font-bold border rounded-2xl px-3 py-2 w-44 text-center bg-white text-black"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={input}
+                      onChange={e => setInput(e.target.value.replace(/[^0-9-]/g, ""))}
+                      placeholder="?"
+                    />
+                    <button onClick={verify} className="px-4 py-3 rounded-2xl border shadow-sm bg-white text-lg font-semibold">Check</button>
+                    <button onClick={() => current && speak(current.promptText || \`\${current.a} \${current.op} \${current.b}\`, profile.voiceOn)} className="px-3 py-2 rounded-xl border shadow-sm bg-white text-sm">🔊 Repeat</button>
+                  </div>
+                  {feedback && (
+                    <div className={\`mt-2 text-lg font-semibold \${feedback.ok ? "text-emerald-600" : "text-rose-600"}\`}>{feedback.msg}</div>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2 w-full max-w-xs mx-auto md:mx-0">
+                  {["7","8","9","4","5","6","1","2","3","±","0","⌫"].map(k => (
+                    <button key={k} onClick={() => onKeyTap(k)} className="text-2xl rounded-2xl border bg-white shadow-sm py-4 active:translate-y-px select-none">{k}</button>
+                  ))}
+                  <button onClick={() => onKeyTap("⏎")} className="col-span-3 text-2xl rounded-2xl border bg-white shadow-sm py-4 active:translate-y-px">Enter</button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-3">
+              <div className={\`rounded-2xl border \${theme.accent} \${theme.card} p-4 shadow-sm\`}>
+                <h3 className="font-bold mb-2">Skill Progress</h3>
+                <div className="space-y-2">
+                  {OPS.map(op => (
+                    <div key={op} className="grid grid-cols-[40px_1fr_60px] items-center gap-2">
+                      <div className="font-semibold text-lg text-center">{op}</div>
+                      <Progress value={(profile.skill[op] / 10) * 100} />
+                      <div className="text-right text-sm opacity-70">Lvl {profile.skill[op]}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className={\`rounded-2xl border \${theme.accent} \${theme.card} p-4 shadow-sm\`}>
+                <h3 className="font-bold mb-2">Accuracy</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  {OPS.map(op => (
+                    <div key={op} className="rounded-xl border p-3 text-center">
+                      <div className="text-sm opacity-60">{op}</div>
+                      <div className="text-2xl font-extrabold">{accuracyByOp[op]}%</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {parentOpen && (
+              <div className={\`rounded-2xl border \${theme.accent} \${theme.card} p-4 shadow-sm\`}>
+                <h3 className="font-bold mb-2">Parent Controls</h3>
+                <div className="grid md:grid-cols-2 gap-3">
+                  <div className="space-y-3">
+                    <label className="block">
+                      <span className="text-sm">Child name</span>
+                      <input className="w-full border rounded-xl px-3 py-2" value={profile.name} onChange={e => setProfile({ ...profile, name: e.target.value })} />
+                    </label>
+                    <label className="block">
+                      <span className="text-sm">Start lives (Arcade, 1–5)</span>
+                      <input type="number" min={1} max={5} className="w-full border rounded-xl px-3 py-2" value={profile.lives} onChange={e => setProfile({ ...profile, lives: clamp(parseInt(e.target.value||"3"), 1, 5) })} />
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" className="accent-black" checked={profile.voiceOn} onChange={e => setProfile({ ...profile, voiceOn: e.target.checked })} />
+                      <span className="text-sm">Voice on by default</span>
+                    </label>
+                    <div className="text-sm opacity-70">Tip: Start with + and −, then introduce × and ÷ later.</div>
+                  </div>
+                  <div className="space-y-3">
+                    <div className="text-sm font-semibold">Per‑skill difficulty (1–10)</div>
+                    {OPS.map(op => (
+                      <div key={op} className="flex items-center gap-2">
+                        <div className="w-8 text-center font-semibold">{op}</div>
+                        <input type="range" min={1} max={10} value={profile.skill[op]} onChange={e => setProfile({ ...profile, skill: { ...profile.skill, [op]: parseInt(e.target.value) } })} className="w-full" />
+                        <div className="w-6 text-right text-sm">{profile.skill[op]}</div>
+                      </div>
+                    ))}
+                    <div className="rounded-xl border p-3">
+                      <div className="font-semibold mb-1">Story Progress</div>
+                      <div className="text-sm">Chapter {profile.storyChapter + 1} of {QUESTS.length}: {chapter?.title}</div>
+                      <button onClick={() => setProfile({ ...profile, storyChapter: 0 })} className="mt-2 px-3 py-1.5 rounded-xl border bg-white shadow-sm">Restart Story</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {shopOpen && (
+              <div className={\`rounded-2xl border \${theme.accent} \${theme.card} p-4 shadow-sm\`}>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="font-bold">Shop — Themes</h3>
+                  <button onClick={() => setShopOpen(false)} className="px-3 py-1.5 rounded-xl border bg-white shadow-sm">Close</button>
+                </div>
+                <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {Object.entries(THEMES).map(([k, th]) => (
+                    <div key={k} className={\`rounded-xl border p-3 \${profile.theme===k?"ring-2 ring-black":""}\`}>
+                      <div className="font-semibold mb-1">{th.name}</div>
+                      <div className={\`h-16 rounded-lg border \${th.accent} \${th.bg}\`}></div>
+                      <div className="flex items-center justify-between mt-2">
+                        <div className="text-sm opacity-70">Cost 40</div>
+                        <button disabled={profile.coins<40} onClick={() => buyTheme(k, 40)} className="px-3 py-1.5 rounded-xl border bg-white shadow-sm disabled:opacity-50">Buy</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <footer className="text-xs md:text-sm opacity-60 text-center">Story, voice, and word‑problems are all on‑device. Offline after first load (via caching).</footer>
+          </div>
+        </div>
+      );
+    }
+
+    // UI primitives
+    function ModeButton({ label, active, onClick }) {
+      return <button onClick={onClick} className={\`px-4 py-2 rounded-xl border shadow-sm \${active ? "bg-black text-white" : "bg-white"}\`}>{label}</button>;
+    }
+
+    function Progress({ value }) {
+      return (
+        <div className="w-full h-3 rounded-full bg-black/10 overflow-hidden">
+          <div className="h-full bg-black" style={{ width: \`\${clamp(value,0,100)}%\` }} />
+        </div>
+      );
+    }
+
+    function LevelBadge({ level }) { return <div className="px-3 py-1 rounded-full bg-black text-white text-sm font-bold">Lv {level}</div>; }
+
+    // Mount
+    ReactDOM.createRoot(document.getElementById("app")).render(<MathQuest />);
+  </script>
+
+  <!-- Service Worker (inline via Blob) to cache for offline use) -->
+  <script>
+    (function(){
+      if (!("serviceWorker" in navigator)) return;
+      const swCode = `
+        const CACHE = "math-quest-v1";
+        const ASSETS = [
+          self.location.href,
+          "https://cdn.tailwindcss.com",
+          "https://unpkg.com/react@18/umd/react.production.min.js",
+          "https://unpkg.com/react-dom@18/umd/react-dom.production.min.js",
+          "https://unpkg.com/@babel/standalone/babel.min.js"
+        ];
+        self.addEventListener("install", (e) => {
+          e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+        });
+        self.addEventListener("activate", (e) => {
+          e.waitUntil(caches.keys().then(keys => Promise.all(keys.map(k => k===CACHE?null:caches.delete(k)))).then(() => self.clients.claim()));
+        });
+        self.addEventListener("fetch", (e) => {
+          const req = e.request;
+          e.respondWith(
+            caches.match(req).then(res => res || fetch(req).then(resp => {
+              const copy = resp.clone();
+              caches.open(CACHE).then(c => c.put(req, copy)).catch(()=>{});
+              return resp;
+            }).catch(() => caches.match(self.location.href)))
+          );
+        });
+      `;
+      const blob = new Blob([swCode], { type: "text/javascript" });
+      const swUrl = URL.createObjectURL(blob);
+      navigator.serviceWorker.register(swUrl).catch(()=>{});
+    })();
+  </script>
+</body>
+</html>
